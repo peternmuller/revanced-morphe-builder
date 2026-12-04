@@ -1,6 +1,6 @@
 {
-  "version": "21.30.216 (patches 2.4.0.mpp)",
-  "versionCode": 171,
-  "zipUrl": "https://github.com/peternmuller/revanced-morphe-builder/releases/download/171/youtube-morphe-module-v21.30.216-all.zip",
+  "version": "21.35.448 (patches 2.5.0.mpp)",
+  "versionCode": 172,
+  "zipUrl": "https://github.com/peternmuller/revanced-morphe-builder/releases/download/172/youtube-morphe-module-v21.35.448-all.zip",
   "changelog": "https://raw.githubusercontent.com/peternmuller/revanced-morphe-builder/update/build.md"
 }
