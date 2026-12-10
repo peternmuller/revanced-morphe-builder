@@ -81,40 +81,102 @@ get_prebuilts() {
 		dir=${TEMP_DIR}/${dir,,}-rv
 		[ -d "$dir" ] || mkdir "$dir"
 
-		local rv_rel="https://api.github.com/repos/${src}/releases" name_ver
+		local rv_rel="https://api.github.com/repos/${src}/releases" name_ver resp="" file=""
 		if [ "$ver" = "dev" ]; then
-			local resp
 			resp=$(gh_req "$rv_rel" -) || return 1
 			ver=$(jq -e -r '.[] | .tag_name' <<<"$resp" | get_highest_ver) || return 1
+			resp=""
 		fi
 		if [ "$ver" = "latest" ]; then
-			rv_rel+="/latest"
-			name_ver="*"
-		else
-			rv_rel+="/tags/${ver}"
-			name_ver="$ver"
+			# Reuse the newest cached file for 'latest' if there is one,
+			# as before, instead of hitting the GitHub API on every build.
+			# Only files in the format the configured CLI runs count: a
+			# cached .mpp must not be picked for a Reseam build (or the
+			# other way around), and the latest release may itself be a
+			# dev version (e.g. anddea v5.0.0-dev.2), so dev files are
+			# not skipped either.
+			local cand cand_ver best_ver=""
+			if [ "$tag" = "Patches" ]; then
+				for cand in "$dir"/patches-*.*; do
+					[ -f "$cand" ] || continue
+					if [ "$cli_src" = "Reseam/reseam" ]; then
+						[ "${cand##*.}" = "reseam" ] || continue
+					else
+						[ "${cand##*.}" != "reseam" ] || continue
+					fi
+					cand_ver=${cand##*/patches-}
+					cand_ver=${cand_ver%.*}
+					if [ -z "$best_ver" ] || [ "$(printf '%s\n%s\n' "$best_ver" "$cand_ver" | get_highest_ver)" = "$cand_ver" ]; then
+						best_ver=$cand_ver
+						file=$cand
+					fi
+				done
+			elif [ "$cli_src" = "Reseam/reseam" ]; then
+				for cand in "$dir"/reseam-*-linux-x64; do
+					[ -f "$cand" ] || continue
+					cand_ver=${cand##*/reseam-}
+					cand_ver=${cand_ver%-linux-x64}
+					if [ -z "$best_ver" ] || [ "$(printf '%s\n%s\n' "$best_ver" "$cand_ver" | get_highest_ver)" = "$cand_ver" ]; then
+						best_ver=$cand_ver
+						file=$cand
+					fi
+				done
+			else
+				for cand in "$dir"/*cli-*.jar "$dir"/*desktop-*.jar; do
+					[ -f "$cand" ] || continue
+					if [[ ${cand##*/} =~ -([0-9][^-]*)- ]]; then cand_ver=${BASH_REMATCH[1]}; else continue; fi
+					if [ -z "$best_ver" ] || [ "$(printf '%s\n%s\n' "$best_ver" "$cand_ver" | get_highest_ver)" = "$cand_ver" ]; then
+						best_ver=$cand_ver
+						file=$cand
+					fi
+				done
+			fi
+			if [ -n "$file" ]; then
+				ver="v${best_ver}"
+			else
+				resp=$(gh_req "${rv_rel}/latest" -) || return 1
+				ver=$(jq -e -r '.tag_name' <<<"$resp") || return 1
+			fi
 		fi
+		rv_rel+="/tags/${ver}"
+		name_ver="$ver"
 
-		local file
 		if [ "$tag" = "CLI" ]; then
-			file=$(find "$dir" -maxdepth 1 -name "*cli-${name_ver#v}*.jar" -o -name "*desktop-${name_ver#v}*.jar" -type f 2>/dev/null)
 			local grab_cl="false"
+			if [ -z "$file" ]; then
+				file=$(find "$dir" -maxdepth 1 -type f \( -name "*cli-${name_ver#v}*.jar" -o -name "*desktop-${name_ver#v}*.jar" -o -name "reseam-${name_ver#v}-*" \) 2>/dev/null)
+			fi
 		elif [ "$tag" = "Patches" ]; then
-			file=$(find "$dir" -maxdepth 1 -name "*patches-${name_ver#v}.*" -type f 2>/dev/null)
 			local grab_cl="true"
+			if [ -z "$file" ]; then
+				file=$(find "$dir" -maxdepth 1 -type f -name "*patches-${name_ver#v}.*" 2>/dev/null)
+			fi
 		else abort unreachable; fi
 
 		local url tag_name matches
-		if [ "$ver" = "latest" ]; then
-			file=$(grep -v '/[^/]*dev[^/]*$' <<<"$file" | head -1)
-		else
-			file=$(grep "/[^/]*${ver#v}[^/]*\$" <<<"$file" | head -1)
-		fi
+		file=$(grep "/[^/]*${ver#v}[^/]*\$" <<<"$file" | head -1)
 		if [ -z "$file" ]; then
-			local resp asset name
-			resp=$(gh_req "$rv_rel" -) || return 1
+			local asset name
+			if [ -z "$resp" ]; then resp=$(gh_req "$rv_rel" -) || return 1; fi
 			tag_name=$(jq -r '.tag_name' <<<"$resp") || return 1
 			matches=$(jq -e '.assets | map(select(.name | (endswith("asc") or endswith("json")) | not))' <<<"$resp") || return 1
+			if [ "$tag" = "CLI" ] && [ "$(jq '[.[] | select(.name == "reseam-linux-x64")] | length' <<<"$matches")" -eq 1 ]; then
+				# Reseam CLI ships a native binary per OS, not a jar.
+				if [ "$OS" = "Android" ] || [ "$(uname -m)" != "x86_64" ]; then
+					epr "Reseam CLI is only available for Linux x86_64, cannot build .reseam patches on this device"
+					return 1
+				fi
+				matches=$(jq -e 'map(select(.name == "reseam-linux-x64"))' <<<"$matches")
+			elif [ "$tag" = "Patches" ]; then
+				# A release may ship both a Morphe (.mpp) and a Reseam
+				# (.reseam) bundle; pick the one the configured CLI runs.
+				local want_reseam=false
+				if [ "$cli_src" = "Reseam/reseam" ]; then want_reseam=true; fi
+				matches=$(jq -e --argjson want "$want_reseam" '
+					(map(select(.name | endswith(".reseam")))) as $reseam
+					| (map(select(.name | endswith(".reseam") | not))) as $other
+					| if $want then ($reseam + $other) else ($other + $reseam) end' <<<"$matches")
+			fi
 			if [ "$(jq 'length' <<<"$matches")" -gt 1 ]; then
 				local matches_new
 				matches_new=$(jq -e -r 'map(select(.name | contains("-dev") | not))' <<<"$matches")
@@ -134,6 +196,10 @@ get_prebuilts() {
 			if [ "$tag" = "Patches" ]; then
 				local name_ext="${name##*.}"
 				name="patches-${tag_name#v}.${name_ext}"
+			elif [ "$name" = "reseam-linux-x64" ]; then
+				# The asset name carries no version; add it so the cache
+				# lookup above can tell releases apart.
+				name="reseam-${tag_name#v}-linux-x64"
 			fi
 
 			file="${dir}/${name}"
@@ -142,13 +208,15 @@ get_prebuilts() {
 		else
 			local grab_cl="false"
 			name=$(basename "$file")
-			tag_name=$(cut -d'-' -f2- <<<"$name")
-			tag_name=v${tag_name%.*}
+			tag_name="$ver"
 		fi
+		if [ "$tag" = "CLI" ]; then chmod +x "$file" 2>/dev/null || :; fi
 
 		if [ "$tag" = "Patches" ]; then
 			if [ "$grab_cl" = "true" ]; then echo -e "[Changelog](https://github.com/${src}/releases/tag/${tag_name})\n" >>"${cl_dir}/changelog.md"; fi
-			if [ "$REMOVE_RV_INTEGRATIONS_CHECKS" = "true" ]; then
+			# .reseam bundles are signed; unpacking/repacking one to patch
+			# its extension would break the signature the CLI verifies.
+			if [ "$REMOVE_RV_INTEGRATIONS_CHECKS" = "true" ] && [ "${file##*.}" != "reseam" ]; then
 				local extensions_ext
 				extensions_ext=$(unzip -l "${file}" "extensions/shared.*" | grep -o "shared\..*") extensions_ext="${extensions_ext#*.}"
 				(
@@ -191,10 +259,11 @@ config_update() {
 		if [ "$enabled" = "false" ]; then continue; fi
 		PATCHES_SRC=$(toml_get "$t" patches-source) || PATCHES_SRC=$DEF_PATCHES_SRC
 		PATCHES_VER=$(toml_get "$t" patches-version) || PATCHES_VER=$DEF_PATCHES_VER
-		if [[ -v sources["$PATCHES_SRC/$PATCHES_VER"] ]]; then
-			if [ "${sources["$PATCHES_SRC/$PATCHES_VER"]}" = 1 ]; then upped+=("$table_name"); fi
+		CLI_SRC=$(toml_get "$t" cli-source) || CLI_SRC=$DEF_CLI_SRC
+		if [[ -v sources["$PATCHES_SRC/$PATCHES_VER/$CLI_SRC"] ]]; then
+			if [ "${sources["$PATCHES_SRC/$PATCHES_VER/$CLI_SRC"]}" = 1 ]; then upped+=("$table_name"); fi
 		else
-			sources["$PATCHES_SRC/$PATCHES_VER"]=0
+			sources["$PATCHES_SRC/$PATCHES_VER/$CLI_SRC"]=0
 			local rv_rel="https://api.github.com/repos/${PATCHES_SRC}/releases"
 			if [ "$PATCHES_VER" = "dev" ]; then
 				last_patches=$(gh_req "$rv_rel" - | jq -e -r '.[0]') || continue
@@ -204,7 +273,18 @@ config_update() {
 				last_patches=$(gh_req "$rv_rel/tags/${PATCHES_VER}" -) || continue
 			fi
 			tag_name=$(jq -e -r '.tag_name' <<<"$last_patches") || abort "config_update error: No tag name"
-			if ! last_patches=$(jq -e -r '.assets[] | select(.name | (endswith("asc") or endswith("json")) | not) | .name' <<<"$last_patches"); then
+			# Pick the bundle format the configured CLI runs, like
+			# get_prebuilts: .reseam for the Reseam CLI, anything else
+			# (e.g. .mpp) for the Morphe CLI. patches.json and signatures
+			# are not bundles.
+			local want_reseam=false
+			if [ "$CLI_SRC" = "Reseam/reseam" ]; then want_reseam=true; fi
+			if ! last_patches=$(jq -e -r --argjson want "$want_reseam" '
+				[.assets[] | select(.name | (endswith("asc") or endswith("json")) | not)]
+				| (map(select(.name | endswith(".reseam")))) as $reseam
+				| (map(select(.name | endswith(".reseam") | not))) as $other
+				| (if $want then ($reseam + $other) else ($other + $reseam) end)
+				| .[0].name // empty' <<<"$last_patches"); then
 				abort "config_update error: '$last_patches'"
 			fi
 			if [ "$last_patches" ]; then
@@ -212,7 +292,7 @@ config_update() {
 				last_patches="patches-${tag_name#v}.${name_ext}"
 
 				if ! OP=$(grep -m1 "^Patches: ${PATCHES_SRC}/${last_patches}" build.md); then
-					sources["$PATCHES_SRC/$PATCHES_VER"]=1
+					sources["$PATCHES_SRC/$PATCHES_VER/$CLI_SRC"]=1
 					prcfg=true
 					upped+=("$table_name")
 				else
@@ -305,8 +385,101 @@ get_patch_last_supported_ver() {
 	get_highest_ver <<<"$op" || return 1
 }
 
+# -------------------- reseam --------------------
+# .reseam bundles (e.g. anddea since v5) are run by the native Reseam CLI,
+# not by the Morphe CLI jar. The helpers below adapt it to the same
+# interfaces the Morphe path uses, so build_rv does not need a second flow.
+is_reseam_bundle() { [ "${1##*.}" = "reseam" ]; }
+
+reseam_bundle_json() {
+	local cli=$1 patches=$2
+	chmod +x "$cli" 2>/dev/null || :
+	"$cli" bundle list "$patches" --json 2>/dev/null
+}
+
+# Public key of the bundle signer, for --trust. Listing a bundle only reads
+# its signed metadata and runs none of its code.
+reseam_trust_key() {
+	reseam_bundle_json "$1" "$2" | jq -e -r '.bundles[0].public_key // empty'
+}
+
+# Translate Morphe/ReVanced CLI style patcher args (as used in config.toml
+# and generated by build_rv) to Reseam CLI args. Reseam-native args pass
+# through unchanged, so patcher-args may also be written in Reseam style.
+# $2, if given, is the newline-separated list of patch names in the bundle:
+# the Reseam CLI hard-fails on an unknown --enable/--disable patch, where
+# the Morphe CLI only warns, so stale names in config.toml (renamed or
+# removed upstream) are skipped with a warning instead of failing the build.
+#   -e 'Patch' -Okey=value  ->  --enable 'Patch' --option 'Patch.key=value'
+#   -d 'Patch'              ->  --disable 'Patch'
+#   --exclusive             ->  --preset none
+#   -f                      ->  --ignore-versions
+reseam_args() {
+	local -a toks=() out=()
+	eval "toks=($1)"
+	local known_patches=${2-} last_patch="" i tok
+	for ((i = 0; i < ${#toks[@]}; i++)); do
+		tok=${toks[i]}
+		case "$tok" in
+		-e | --enable | -d | --disable)
+			last_patch=${toks[++i]-}
+			if [ -n "$known_patches" ] && ! grep -Fxq "$last_patch" <<<"$known_patches"; then
+				wpr "Reseam bundle has no patch '$last_patch', skipping it"
+				last_patch=""
+			elif [ "$tok" = "-e" ] || [ "$tok" = "--enable" ]; then
+				out+=(--enable "$last_patch")
+			else
+				out+=(--disable "$last_patch")
+			fi
+			;;
+		-O*)
+			if [ -z "$last_patch" ]; then
+				wpr "Patch option '${tok#-O}' has no preceding -e patch, skipping it for Reseam"
+			else
+				out+=(--option "${last_patch}.${tok#-O}")
+			fi
+			;;
+		--exclusive) out+=(--preset none) ;;
+		-f | --force) out+=(--ignore-versions) ;;
+		--striplibs)
+			# Reseam keeps one ABI with --abi instead of stripping the
+			# rest; a list of ABIs to keep cannot be expressed, so only
+			# a single ABI is translated.
+			local abi=${toks[++i]-}
+			case "$abi" in
+			*,* | mips) wpr "--striplibs $abi cannot be expressed with Reseam --abi, keeping all ABIs" ;;
+			*) out+=(--abi "$abi") ;;
+			esac
+			;;
+		*) out+=("$tok") ;;
+		esac
+	done
+	local quoted="" q
+	for q in "${out[@]}"; do quoted+=$(printf '%q ' "$q"); done
+	echo "$quoted"
+}
+# ------------------------------------------------
+
 patches_list_versions() {
 	local cli_jar=$1 patches_jar=$2 pkg_name=$3 is_experimental=$4
+	if is_reseam_bundle "$patches_jar"; then
+		local op
+		if ! op=$(reseam_bundle_json "$cli_jar" "$patches_jar"); then
+			epr "Could not list versions ($pkg_name) $cli_jar"
+			return 1
+		fi
+		# Same shape as the Morphe CLI output get_patch_last_supported_ver
+		# parses. Reseam bundles do not mark experimental versions, so
+		# is_experimental makes no difference here.
+		jq -r --arg pkg "$pkg_name" '
+			"Most common compatible versions:",
+			([.patches[] | select(.hidden | not)
+				| .compatibility.packages[]? | select(.package == $pkg)
+				| .versions[]?]
+				| sort | group_by(.) | map({v: .[0], n: length})
+				| sort_by(-.n) | .[].v)' <<<"$op"
+		return
+	fi
 	local cmd_base="java -jar '$cli_jar' list-versions"
 
 	# TODO: remove this later
@@ -336,6 +509,26 @@ patches_list_versions() {
 patches_list() {
 	local cli_jar=$1 patches_jar=$2 pkg_name=$3 is_experimental=$4
 	local op
+	if is_reseam_bundle "$patches_jar"; then
+		if ! op=$(reseam_bundle_json "$cli_jar" "$patches_jar"); then
+			epr "Could not get patches list ($pkg_name) $cli_jar"
+			return 1
+		fi
+		# Same "Name: / Compatible versions:" shape as the Morphe CLI
+		# output, which is what build_rv and get_patch_last_supported_ver
+		# parse. Universal patches have no version list.
+		jq -r --arg pkg "$pkg_name" '
+			.patches[] | select(.hidden | not)
+			| select(.compatibility.kind == "universal"
+				or any(.compatibility.packages[]?; .package == $pkg))
+			| "Name: \(.name)",
+				([.compatibility.packages[]? | select(.package == $pkg)
+					| .versions[]?] as $vers
+					| if ($vers | length) > 0
+						then "Compatible versions:", ($vers[]), ""
+						else "" end)' <<<"$op"
+		return
+	fi
 	if ! op=$(java -jar "$cli_jar" list-patches -p "$patches_jar" --filter-package-name "$pkg_name" --versions --packages -b 2>&1); then
 		local cmd="java -jar '$cli_jar' list-patches --patches '$patches_jar' -f '$pkg_name' --with-versions --with-packages"
 		if [ "$is_experimental" = "true" ]; then cmd+=" -x"; fi
@@ -583,19 +776,47 @@ get_direct_resp() { __DIRECT_APKNAME__=$(awk -F/ '{print $NF}' <<<"$1"); }
 # --------------------------------------------------
 
 patch_apk() {
-	local stock_input=$1 patched_apk=$2 patcher_args=$3 cli_jar=$4 patches_jar=$5
+	local stock_input=$1 patched_apk=$2 patcher_args=$3 cli_jar=$4 patches_jar=$5 build_mode=${6-} trust_key=${7-}
 	local tmp_files
 	tmp_files="$(pwd)/$(mktemp -d -p "$TEMP_DIR")"
 
-	local cmd="java -jar '$cli_jar' patch '$stock_input' -o '$patched_apk' -p '$patches_jar' --keystore=ks.keystore \
+	local cmd
+	if is_reseam_bundle "$patches_jar"; then
+		# The Reseam CLI refuses bundles whose signer is not trusted.
+		# Use the pinned patches-trust-key if configured, otherwise trust
+		# the signer of the bundle that was just downloaded.
+		if [ -z "$trust_key" ]; then
+			trust_key=$(reseam_trust_key "$cli_jar" "$patches_jar") || trust_key=""
+		fi
+		if [ -z "$trust_key" ]; then
+			epr "Could not read the signer key of '$patches_jar'"
+			return 1
+		fi
+		chmod +x "$cli_jar" 2>/dev/null || :
+		# The Reseam CLI only signs with ECDSA P-256 keys, so the RSA
+		# ks.keystore/ks-p12.keystore used for Morphe builds cannot be
+		# reused here. ks-reseam.p12 is the dedicated EC key for .reseam
+		# builds; note this means they cannot update over older
+		# RSA-signed builds of the same app.
+		cmd="'$cli_jar' patch '$stock_input' --bundle '$patches_jar' --trust '$trust_key' \
+--output '$patched_apk' --keystore ks-reseam.p12 --keystore-password 123456789"
+		# Module builds are bind-mounted over the stock app, which keeps
+		# its manifest; --mount leaves manifest-editing patches out.
+		if [ "$build_mode" = "module" ]; then cmd+=" --mount"; fi
+		local known_patches
+		known_patches=$(reseam_bundle_json "$cli_jar" "$patches_jar" | jq -r '.patches[] | select(.hidden | not) | .name')
+		cmd+=" $(reseam_args "$patcher_args" "$known_patches")"
+	else
+		cmd="java -jar '$cli_jar' patch '$stock_input' -o '$patched_apk' -p '$patches_jar' --keystore=ks.keystore \
 --keystore-entry-password=123456789 --keystore-password=123456789 --signer=jhc --keystore-entry-alias=jhc -t '$tmp_files' $patcher_args"
 
-	# TODO: remove this later
-	local cli_name
-	cli_name=$(basename "$cli_jar")
-	if [ "${cli_name::8}" = "revanced" ]; then
-		cmd+=" -b"
-		if [ "$OS" = "Android" ]; then cmd+=" --custom-aapt2-binary='${AAPT2}'"; fi
+		# TODO: remove this later
+		local cli_name
+		cli_name=$(basename "$cli_jar")
+		if [ "${cli_name::8}" = "revanced" ]; then
+			cmd+=" -b"
+			if [ "$OS" = "Android" ]; then cmd+=" --custom-aapt2-binary='${AAPT2}'"; fi
+		fi
 	fi
 
 	pr "$cmd"
@@ -626,6 +847,8 @@ build_rv() {
 	local dl_from=${args[dl_from]}
 	local arch=${args[arch]}
 	local arch_f="${arch// /}"
+	local is_reseam=false
+	if is_reseam_bundle "${args[ptjar]}"; then is_reseam=true; fi
 
 	local p_patcher_args=()
 	if [ "${args[excluded_patches]}" ]; then p_patcher_args+=("$(join_args "${args[excluded_patches]}" -d)"); fi
@@ -779,7 +1002,10 @@ build_rv() {
 			abort unreachable
 		fi
 
-		if [ "${args[enable_update_checks]}" = "true" ] && [ "$build_mode" = "apk" ] &&
+		if [ "${args[enable_update_checks]}" = "true" ] && [ "$is_reseam" = true ]; then
+			wpr "enable-update-checks is a Morphe (.mpp) patch and cannot be used with a .reseam bundle, skipping it"
+		fi
+		if [ "${args[enable_update_checks]}" = "true" ] && [ "$is_reseam" = false ] && [ "$build_mode" = "apk" ] &&
 			[ -n "${GITHUB_REPOSITORY-}" ] && [ -n "${NEXT_VER_CODE-}" ]; then
 			local p="$TEMP_DIR/jhc-update-check.mpp"
 			if [ ! -f $p ]; then
@@ -793,7 +1019,18 @@ build_rv() {
 			patcher_args+=("-e 'j-hc Update Check Res' -OcurrentTag='\"${NEXT_VER_CODE}\"' -OupdateRepo='\"${GITHUB_REPOSITORY}\"'")
 		fi
 
-		if grep -Fq -- '--striplibs' <<<"$(java 2>&1 -jar "$cli_jar" patch)"; then
+		if [ "$is_reseam" = true ]; then
+			# Reseam equivalent of --striplibs: --abi keeps only the
+			# native libraries for that ABI. For a universal ('all')
+			# build there is no single ABI to keep, so keep them all.
+			if [ "$arch" = "arm64-v8a" ]; then
+				patcher_args+=("--abi arm64-v8a")
+			elif [ "$arch" = "arm-v7a" ]; then
+				patcher_args+=("--abi armeabi-v7a")
+			elif [ "$arch" = "x86" ] || [ "$arch" = "x86_64" ]; then
+				patcher_args+=("--abi $arch")
+			fi
+		elif grep -Fq -- '--striplibs' <<<"$(java 2>&1 -jar "$cli_jar" patch)"; then
 			# bug in --striplibs ?
 			if [ "$build_mode" = "module" ]; then
 				patcher_args+=("--striplibs mips")
@@ -814,7 +1051,7 @@ build_rv() {
 
 		local apk_output="${BUILD_DIR}/${app_name_l}-${rv_brand_f}-v${version_f}-${arch_f}.apk"
 		if [ "${NORB:-}" != true ] || { [ ! -f "$patched_apk" ] && [ ! -f "$apk_output" ]; }; then
-			if ! patch_apk "$stock_apk" "$patched_apk" "${patcher_args[*]}" "${args[cli]}" "${args[ptjar]}"; then
+			if ! patch_apk "$stock_apk" "$patched_apk" "${patcher_args[*]}" "${args[cli]}" "${args[ptjar]}" "$build_mode" "${args[trust_key]-}"; then
 				epr "Building '${table}' failed!"
 				return 0
 			fi
@@ -835,7 +1072,9 @@ build_rv() {
 
 		module_config "$base_template" "$pkg_name" "$version" "$arch"
 
-		local patches_ver="${patches_jar##*-}"
+		local patches_ver="${patches_jar##*/}"
+		patches_ver="${patches_ver#patches-}"
+		patches_ver="${patches_ver%.*}"
 		module_prop \
 			"${args[module_prop_name]}" \
 			"${app_name} ${args[rv_brand]}" \

@@ -1,5 +1,32 @@
 enable-module-update = true
 
+# ReVanced Extended by anddea (patches are .reseam bundles now, so the
+# Reseam CLI is used instead of the Morphe CLI)
+[YouTube-anddea]
+app-name = "YouTube"
+archive-dlurl = "https://archive.org/download/jhc-apks/apks/com.google.android.youtube"
+apkmirror-dlurl = "https://www.apkmirror.com/apk/google-inc/youtube"
+patches-source = "anddea/revanced-patches"
+cli-source = "Reseam/reseam"
+patches-trust-key = "db2e5a51daef4effaae1e8bf487aa7483e56f706f2428f123174f0dea663241e"
+rv-brand = "ReVanced anddea"
+build-mode = "both"
+excluded-patches = "'Custom Shorts action buttons'"
+patcher-args = "-e 'Theme' -OdarkThemeColor=#FF000000"
+
+[YT-Music-anddea]
+app-name = "YT Music"
+archive-dlurl = "https://archive.org/download/jhc-apks/apks/com.google.android.apps.youtube.music"
+apkmirror-dlurl = "https://www.apkmirror.com/apk/google-inc/youtube-music"
+patches-source = "anddea/revanced-patches"
+cli-source = "Reseam/reseam"
+patches-trust-key = "db2e5a51daef4effaae1e8bf487aa7483e56f706f2428f123174f0dea663241e"
+rv-brand = "ReVanced anddea"
+arch = "arm64-v8a"
+build-mode = "both"
+included-patches = "'Disable music video in album' 'Hide player overlay filter'"
+patcher-args = "-e 'Theme' -OdarkThemeColor=#FF000000"
+
 # Morphe
 [YouTube-Morphe]
 app-name = "YouTube"

@@ -5,7 +5,10 @@
 [![GitHub License](https://img.shields.io/github/license/peternmuller/revanced-morphe-builder?logo=gnu&label=License&link=https%3A%2F%2Fgithub.com%2Fpeternmuller%2Frevanced-morphe-builder%2Fblob%2Fmain%2FLICENSE)](https://github.com/peternmuller/revanced-morphe-builder/blob/main/LICENSE)
 [![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/peternmuller/revanced-morphe-builder/total?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0Ij48cGF0aCBkPSJNNC43NSAxNy4yNWEuNzUuNzUgMCAwIDEgLjc1Ljc1djIuMjVjMCAuMTM4LjExMi4yNS4yNS4yNWgxMi41YS4yNS4yNSAwIDAgMCAuMjUtLjI1VjE4YS43NS43NSAwIDAgMSAxLjUgMHYyLjI1QTEuNzUgMS43NSAwIDAgMSAxOC4yNSAyMkg1Ljc1QTEuNzUgMS43NSAwIDAgMSA0IDIwLjI1VjE4YS43NS43NSAwIDAgMSAuNzUtLjc1WiIgZmlsbD0iI0ZGRkZGRiI+PC9wYXRoPjxwYXRoIGQ9Ik01LjIyIDkuOTdhLjc0OS43NDkgMCAwIDEgMS4wNiAwbDQuOTcgNC45NjlWMi43NWEuNzUuNzUgMCAwIDEgMS41IDB2MTIuMTg5bDQuOTctNC45NjlhLjc0OS43NDkgMCAxIDEgMS4wNiAxLjA2bC02LjI1IDYuMjVhLjc0OS43NDkgMCAwIDEtMS4wNiAwbC02LjI1LTYuMjVhLjc0OS43NDkgMCAwIDEgMC0xLjA2WiIgZmlsbD0iI0ZGRkZGRiI+PC9wYXRoPjwvc3ZnPg==&label=Downloads&link=https%3A%2F%2Fgithub.com%2Fpeternmuller%2Frevanced-morphe-builder%2Freleases)](https://github.com/peternmuller/revanced-morphe-builder/releases)
 
-This ReVanced/Morphe builder generates both APKs and [Magisk](https://github.com/topjohnwu/Magisk)/[KernelSU](https://github.com/tiann/KernelSU) modules with [ReVanced](https://github.com/ReVanced), [ReVanced Extended by anddea](https://github.com/anddea/revanced-patches), and [Morphe](https://github.com/MorpheApp) patches for YouTube and YouTube Music.
+This ReVanced/Morphe builder generates both APKs and [Magisk](https://github.com/topjohnwu/Magisk)/[KernelSU](https://github.com/tiann/KernelSU) modules with [ReVanced](https://github.com/ReVanced), [ReVanced Extended by anddea](https://github.com/anddea/revanced-patches), and [Morphe](https://github.com/MorpheApp) patches for YouTube and YouTube Music. The anddea patches ship as `.reseam` bundles and are applied with the [Reseam](https://github.com/Reseam/reseam) CLI.
+
+> [!WARNING]
+> The Reseam CLI only signs with ECDSA P-256 keys, so anddea builds are now signed with a different key (`ks-reseam.p12`) than the older RSA-signed builds. Uninstall the old anddea app before installing a new build, it cannot update over it.
 
 #### **Get the latest CI release [here](https://github.com/peternmuller/revanced-morphe-builder/releases/latest)!**
 
@@ -60,7 +63,7 @@ cd revanced-morphe-builder
 ## Credits
 - [j-hc](https://github.com/j-hc) for creating this amazing builder.
 - [Kevinr99089](https://github.com/kevinr99089) for providing assistance with the builder.
-- And of course, the [ReVanced](https://github.com/ReVanced) team, [anddea](https://github.com/anddea), and the [Morphe](https://github.com/MorpheApp) team for their work on the ReVanced/Morphe apps!
+- And of course, the [ReVanced](https://github.com/ReVanced) team, [anddea](https://github.com/anddea), the [Morphe](https://github.com/MorpheApp) team, and the [Reseam](https://reseam.app) team for their work on the ReVanced/Morphe/Reseam apps!
 
 ## License
     Copyright (C) 2024-2026  Peter Noël Muller

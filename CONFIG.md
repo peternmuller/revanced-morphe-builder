@@ -20,6 +20,16 @@ dpi = "nodpi anydpi 120-640dpi"      # dpi packages to be searched in order. def
 patches-source = "MorpheApp/morphe-patches" # where to fetch patches bundle from. default: "MorpheApp/morphe-patches"
 cli-source = "MorpheApp/morphe-cli"             # where to fetch cli from. default: "MorpheApp/morphe-cli"
 # options like cli-source can also set per app
+# For patches that ship as a .reseam bundle instead of .mpp (e.g. anddea
+# since v5), set cli-source = "Reseam/reseam" for that app. The builder then
+# downloads the .reseam bundle and the native Reseam CLI (Linux x86_64 only,
+# so these apps cannot be built on Termux), and translates the usual
+# -e/-d/-O patcher-args to Reseam's --enable/--disable/--option.
+patches-trust-key = "" # optional: pin the .reseam bundle signer's public key.
+                       # .reseam builds are signed with ks-reseam.p12 (ECDSA
+                       # P-256, the only key type the Reseam CLI accepts), so
+                       # they cannot update over older RSA-signed builds.
+                       # If unset, the signer of the downloaded bundle is trusted.
 rv-brand = "Morphe" # rebrand from 'Morphe' to something different. default: "Morphe"
 
 patches-version = "v2.160.0" # 'latest', 'dev', or a version number. default: "latest"
