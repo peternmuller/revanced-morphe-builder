@@ -1,6 +1,6 @@
 {
-  "version": "9.35.54 (patches 2.5.0.mpp)",
-  "versionCode": 172,
-  "zipUrl": "https://github.com/peternmuller/revanced-morphe-builder/releases/download/172/yt-music-morphe-module-v9.35.54-arm64-v8a.zip",
+  "version": "9.35.54 (patches 2.6.0)",
+  "versionCode": 174,
+  "zipUrl": "https://github.com/peternmuller/revanced-morphe-builder/releases/download/174/yt-music-morphe-module-v9.35.54-arm64-v8a.zip",
   "changelog": "https://raw.githubusercontent.com/peternmuller/revanced-morphe-builder/update/build.md"
 }
