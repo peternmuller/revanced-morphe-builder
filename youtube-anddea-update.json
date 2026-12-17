@@ -1,6 +1,6 @@
 {
-  "version": "21.45.90 (patches 5.0.0-dev.2)",
-  "versionCode": 173,
-  "zipUrl": "https://github.com/peternmuller/revanced-morphe-builder/releases/download/173/youtube-revanced-anddea-module-v21.45.90-all.zip",
+  "version": "21.45.90 (patches 5.0.0-dev.4)",
+  "versionCode": 175,
+  "zipUrl": "https://github.com/peternmuller/revanced-morphe-builder/releases/download/175/youtube-revanced-anddea-module-v21.45.90-all.zip",
   "changelog": "https://raw.githubusercontent.com/peternmuller/revanced-morphe-builder/update/build.md"
 }
