@@ -1,6 +1,6 @@
 {
-  "version": "21.35.448 (patches 2.7.0)",
-  "versionCode": 177,
-  "zipUrl": "https://github.com/peternmuller/revanced-morphe-builder/releases/download/177/youtube-morphe-module-v21.35.448-all.zip",
+  "version": "21.35.448 (patches 2.8.0)",
+  "versionCode": 181,
+  "zipUrl": "https://github.com/peternmuller/revanced-morphe-builder/releases/download/181/youtube-morphe-module-v21.35.448-all.zip",
   "changelog": "https://raw.githubusercontent.com/peternmuller/revanced-morphe-builder/update/build.md"
 }
