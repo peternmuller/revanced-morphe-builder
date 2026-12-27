@@ -35,14 +35,22 @@ if [ -d revanced-morphe-builder ] || [ -f config.toml ]; then
 	if [ -d revanced-morphe-builder ]; then cd revanced-morphe-builder; fi
 	pr "Checking for revanced-morphe-builder updates"
 	git fetch
-	if git status | grep -q 'is behind\|fatal'; then
+	LOCAL_REV=$(git rev-parse HEAD 2>/dev/null || echo "")
+	UPSTREAM_REV=$(git rev-parse '@{u}' 2>/dev/null || echo "")
+	if [ -z "$LOCAL_REV" ] || [ -z "$UPSTREAM_REV" ] || [ "$LOCAL_REV" != "$UPSTREAM_REV" ]; then
 		pr "revanced-morphe-builder is not synced with upstream."
-		pr "Cloning revanced-morphe-builder. config.toml will be preserved."
+		pr "Updating revanced-morphe-builder while preserving config.toml, custom-settings, and cached temp files."
+		BACKUP_DIR=$(mktemp -d)
+		[ -f config.toml ] && cp -f config.toml "$BACKUP_DIR/config.toml"
+		[ -d custom-settings ] && cp -a custom-settings "$BACKUP_DIR/custom-settings"
+		[ -d temp ] && cp -a temp "$BACKUP_DIR/temp"
 		cd ..
-		cp -f revanced-morphe-builder/config.toml .
 		rm -rf revanced-morphe-builder
 		git clone https://github.com/peternmuller/revanced-morphe-builder --recurse --depth 1
-		mv -f config.toml revanced-morphe-builder/config.toml
+		[ -f "$BACKUP_DIR/config.toml" ] && mv -f "$BACKUP_DIR/config.toml" revanced-morphe-builder/config.toml
+		[ -d "$BACKUP_DIR/custom-settings" ] && { rm -rf revanced-morphe-builder/custom-settings; mv "$BACKUP_DIR/custom-settings" revanced-morphe-builder/custom-settings; }
+		[ -d "$BACKUP_DIR/temp" ] && { rm -rf revanced-morphe-builder/temp; mv "$BACKUP_DIR/temp" revanced-morphe-builder/temp; }
+		rm -rf "$BACKUP_DIR"
 		cd revanced-morphe-builder
 	fi
 else

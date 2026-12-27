@@ -63,6 +63,19 @@ install() {
 	install_err=""
 	VERIF1=$(settings get global verifier_verify_adb_installs)
 	VERIF2=$(settings get global package_verifier_enable)
+	restore_verifiers() {
+		if [ "$VERIF1" = "null" ] || [ -z "$VERIF1" ]; then
+			settings delete global verifier_verify_adb_installs >/dev/null 2>&1 || :
+		else
+			settings put global verifier_verify_adb_installs "$VERIF1" >/dev/null 2>&1 || :
+		fi
+		if [ "$VERIF2" = "null" ] || [ -z "$VERIF2" ]; then
+			settings delete global package_verifier_enable >/dev/null 2>&1 || :
+		else
+			settings put global package_verifier_enable "$VERIF2" >/dev/null 2>&1 || :
+		fi
+	}
+	trap restore_verifiers EXIT INT TERM
 	settings put global verifier_verify_adb_installs 0
 	settings put global package_verifier_enable 0
 
@@ -141,8 +154,8 @@ install() {
 		fi
 		break
 	done
-	settings put global verifier_verify_adb_installs "$VERIF1"
-	settings put global package_verifier_enable "$VERIF2"
+	restore_verifiers
+	trap - EXIT INT TERM
 	if [ "$install_err" ]; then
 		abort "$install_err"
 	fi

@@ -93,7 +93,10 @@ jobs:
 
       - name: Update modules changelog and update json
         id: update_config
+        env:
+          REPO_ALT: ${{ vars.REPO_ALT }}
         run: |
+          TARGET_REPO="${REPO_ALT:-$GITHUB_REPOSITORY}"
           git checkout -f update || git switch --discard-changes --orphan update
           cp -f build.tmp build.md
           get_update_json() {
@@ -113,7 +116,7 @@ jobs:
             UPDATE_JSON="${UPDATE_JSON##*/}"
             VER=$(echo "$ZIP_S" | grep version=)
             VER="${VER##*=}"
-            DLURL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/${{ steps.next_ver_code.outputs.NEXT_VER_CODE }}/${OUTPUT}"
+            DLURL="$GITHUB_SERVER_URL/$TARGET_REPO/releases/download/${{ steps.next_ver_code.outputs.NEXT_VER_CODE }}/${OUTPUT}"
             get_update_json "$VER" "$DLURL" >"../$UPDATE_JSON"
           done
           cd ..
@@ -137,20 +140,24 @@ jobs:
       - name: Report to Telegram
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          REPO_ALT: ${{ vars.REPO_ALT }}
         if: env.TG_TOKEN != null
         run: |
           cd build || { echo "build folder not found"; exit 1; }
 
+          TARGET_REPO="${REPO_ALT:-$GITHUB_REPOSITORY}"
           TG_CHAT="@PeterSpaceXiaomi"
+          html_esc() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
           NL=$'\n'
           APKS=""
           MODULES=""
           for OUTPUT in *; do
-            DL_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/${{ steps.next_ver_code.outputs.NEXT_VER_CODE }}/${OUTPUT}"
+            DL_URL="$GITHUB_SERVER_URL/$TARGET_REPO/releases/download/${{ steps.next_ver_code.outputs.NEXT_VER_CODE }}/${OUTPUT}"
+            SAFE_NAME=$(printf '%s' "$OUTPUT" | html_esc)
             if [[ $OUTPUT = *.apk ]]; then
-              APKS+="${NL}📦 [${OUTPUT}](${DL_URL})"
+              APKS+="${NL}📦 <a href=\"${DL_URL}\">${SAFE_NAME}</a>"
             elif [[ $OUTPUT = *.zip ]]; then
-              MODULES+="${NL}📦 [${OUTPUT}](${DL_URL})"
+              MODULES+="${NL}📦 <a href=\"${DL_URL}\">${SAFE_NAME}</a>"
             fi
           done
           if [ -n "$MODULES" ]; then
@@ -159,20 +166,22 @@ jobs:
           fi
           if [ -n "$APKS" ]; then APKS="APKs:${NL}${APKS#"$NL"}"; fi
 
-          BODY="$(cat ../build.md)"
-          MSG="*New Build Released! 🎉*
-
-          ${BODY}
-
-          *▼ Download Links:*
-          ${MODULES}${APKS}
-
-          *By @peternoz*
-
-          *🌟 Check out my builder source:*
-          https://github.com/peternmuller/revanced-morphe-builder
-          "
-          echo "'$MSG'"
-          MSG=${MSG:0:9450}
+          HEADER="<b>New Build Released! 🎉</b>"
+          FOOTER="<b>▼ Download Links:</b>${NL}${MODULES}${APKS}${NL}${NL}<b>By @peternoz</b>${NL}${NL}<b>🌟 Check out my builder source:</b>${NL}https://github.com/peternmuller/revanced-morphe-builder"
+          # Telegram sendMessage enforces a 4096-character limit; trim the body first so download links stay intact.
+          RAW_BODY="$(cat ../build.md | html_esc)"
+          FIXED_LEN=$(( ${#HEADER} + ${#FOOTER} + 8 ))
+          MAX_BODY=$(( 4096 - FIXED_LEN ))
+          if [ "$MAX_BODY" -lt 0 ]; then MAX_BODY=0; fi
+          if [ "${#RAW_BODY}" -gt "$MAX_BODY" ]; then
+            CUT=$(( MAX_BODY > 20 ? MAX_BODY - 20 : 0 ))
+            BODY="${RAW_BODY:0:$CUT}"
+            # Avoid slicing mid-entity (&amp;, &lt;, &gt;)
+            BODY="$(printf '%s' "$BODY" | sed 's/&[a-z]*$//')"
+            BODY="${BODY}..."
+          else
+            BODY="$RAW_BODY"
+          fi
+          MSG="${HEADER}${NL}${NL}${BODY}${NL}${NL}${FOOTER}"
           POST="https://api.telegram.org/bot${TG_TOKEN}/sendMessage"
-          curl -X POST --data-urlencode "parse_mode=Markdown" --data-urlencode "disable_web_page_preview=true" --data-urlencode "text=${MSG}" --data-urlencode "chat_id=${TG_CHAT}" "$POST"
+          curl -fsS -X POST --data-urlencode "parse_mode=HTML" --data-urlencode "disable_web_page_preview=true" --data-urlencode "text=${MSG}" --data-urlencode "chat_id=${TG_CHAT}" "$POST"

@@ -42,6 +42,7 @@ if [ "${2-}" = "--config-update" ]; then
 fi
 
 : >build.md
+: >"$TEMP_DIR/failed"
 ENABLE_MODULE_UPDATE=$(toml_get "$main_config_t" enable-module-update) || ENABLE_MODULE_UPDATE=true
 if [ "$ENABLE_MODULE_UPDATE" = true ] && [ -z "${GITHUB_REPOSITORY-}" ]; then
 	pr "You are building locally. Module updates will not be enabled."
@@ -80,6 +81,7 @@ for table_name in $(toml_get_table_names); do
 
 	if ! PREBUILTS="$(get_prebuilts "$cli_src" "$cli_ver" "$patches_src" "$patches_ver")"; then
 		epr "Could not get prebuilts"
+		record_failed "$table_name" "failed to download prebuilts"
 		continue
 	fi
 	read -r patches_jar cli_jar <<<"$PREBUILTS"
@@ -169,6 +171,12 @@ SKIPPED=$(cat "$TEMP_DIR"/skipped 2>/dev/null || :)
 if [ -n "$SKIPPED" ]; then
 	log "\nSkipped:"
 	log "$SKIPPED"
+fi
+
+FAILED=$(cat "$TEMP_DIR"/failed 2>/dev/null || :)
+if [ -n "$FAILED" ]; then
+	log "\nFailed:"
+	log "$FAILED"
 fi
 
 pr "Done"

@@ -342,11 +342,34 @@ gh_dl() {
 }
 
 log() { echo -e "$1  " >>"build.md"; }
+record_failed() { echo "$1: $2" >>"${TEMP_DIR}/failed"; }
 get_highest_ver() {
 	local vers m
-	vers=$(tee)
+	vers=$(grep -v '^$' || :)
+	[ -n "$vers" ] || return 0
 	m=$(head -1 <<<"$vers")
-	if ! semver_validate "$m"; then echo "$m"; else sort -s -t- -k1,1Vr <<<"$vers" | head -1; fi
+	if ! semver_validate "$m"; then
+		echo "$m"
+	else
+		# Rank stable releases above pre-releases of the same base version,
+		# and sort pre-release identifiers numerically (e.g. dev.10 > dev.2).
+		awk '{
+			raw = $0
+			v = $0
+			sub(/^v/, "", v)
+			dash = index(v, "-")
+			if (dash > 0) {
+				base = substr(v, 1, dash - 1)
+				pre = substr(v, dash + 1)
+				is_stable = 0
+			} else {
+				base = v
+				pre = ""
+				is_stable = 1
+			}
+			printf "%s\t%d\t%s\t%s\n", base, is_stable, pre, raw
+		}' <<<"$vers" | sort -t$'\t' -k1,1Vr -k2,2nr -k3,3Vr | head -1 | cut -f4-
+	fi
 }
 semver_validate() {
 	local a="${1%-*}"
@@ -355,7 +378,7 @@ semver_validate() {
 	[ ${#ac} = 0 ]
 }
 get_patch_last_supported_ver() {
-	local list_patches=$1 pkg_name=$2 inc_sel=$3 is_experimental=$4
+	local list_patches=$1 pkg_name=$2 inc_sel=$3 is_experimental=$4 cli_bin=${5-$cli_jar} patches_bin=${6-$patches_jar}
 	# _exc_sel=$4 _exclusive=$5
 	local op
 	if [ "$inc_sel" ]; then
@@ -375,10 +398,10 @@ get_patch_last_supported_ver() {
 			return
 		fi
 	fi
-	op=$(patches_list_versions "$cli_jar" "$patches_jar" "$pkg_name" "$is_experimental") || return 1
+	op=$(patches_list_versions "$cli_bin" "$patches_bin" "$pkg_name" "$is_experimental") || return 1
 	op=$(sed -n '/Most common compatible versions:/,$p' <<<"$op" | awk 'NR > 1 {print $1}')
 	if [ -z "$op" ]; then
-		abort "No patches found for '$pkg_name' in patches '$patches_jar'"
+		abort "No patches found for '$pkg_name' in patches '$patches_bin'"
 	elif [ "$op" = "Any" ]; then
 		return
 	fi
@@ -628,7 +651,7 @@ dl_apkmirror() {
 				if [ "$type" = "BUNDLE" ]; then
 					is_bundle=true
 				else is_bundle=false; fi
-				break 2
+				break
 			fi
 		done
 		if [ -z "$dlurl" ]; then return 1; fi
@@ -728,16 +751,16 @@ get_uptodown_pkg_name() { $HTMLQ --text "tr.full:nth-child(1) > td:nth-child(3)"
 
 # -------------------- archive --------------------
 dl_archive() {
-	local url=$1 version=$2 output=$3 arch=$4
-	local path version=${version// /}
+	local url=$1 version=${2// /} output=$3 arch=$4
+	local path version_f=${version#v}
 
 	if [ -f "${output}.apkm" ]; then
 		merge_splits "${output}.apkm" "$output"
 		return 0
 	fi
 
-	if ! path=$(grep -m1 "${version_f#v}-${arch// /}" <<<"$__ARCHIVE_RESP__"); then
-		path=$(grep -m1 "${version_f#v}-all" <<<"$__ARCHIVE_RESP__") || return 1
+	if ! path=$(grep -m1 "${version_f}-${arch// /}" <<<"$__ARCHIVE_RESP__"); then
+		path=$(grep -m1 "${version_f}-all" <<<"$__ARCHIVE_RESP__") || return 1
 	fi
 
 	if [ "${path##*.}" = "apkm" ]; then
@@ -759,7 +782,8 @@ get_archive_pkg_name() { echo "$__ARCHIVE_PKG_NAME__"; }
 # -------------------- direct --------------------
 dl_direct() {
 	local url=$1 version=${2// /-} output=$3 arch=$4 _dpi=$5
-	if ! grep -q "${version_f#v}-${arch// /}" <<<"$url"; then
+	local version_f=${version#v}
+	if ! grep -q "${version_f}-${arch// /}" <<<"$url"; then
 		epr "Given direct-dlurl for $output is not compatible. Set proper 'arch' and 'version' options."
 		return 1
 	fi
@@ -874,6 +898,7 @@ build_rv() {
 
 	if [ -z "$pkg_name" ]; then
 		epr "empty pkg name, not building ${table}."
+		record_failed "$table" "package name not found"
 		return 0
 	fi
 	pr "Package name of '${table}' is '$pkg_name'"
@@ -881,11 +906,15 @@ build_rv() {
 
 	local is_experimental="false"
 	if [ "$version_mode" = "experimental" ]; then is_experimental="true"; fi
-	list_patches=$(patches_list "$cli_jar" "$patches_jar" "$pkg_name" "$is_experimental") || return 1
+	list_patches=$(patches_list "${args[cli]}" "${args[ptjar]}" "$pkg_name" "$is_experimental") || {
+		record_failed "$table" "failed to list patches"
+		return 1
+	}
 	local get_latest_ver=false
 	if isoneof "$version_mode" "auto" "experimental"; then
-		if ! version=$(get_patch_last_supported_ver "$list_patches" "$pkg_name" "${args[included_patches]}" "$is_experimental"); then
+		if ! version=$(get_patch_last_supported_ver "$list_patches" "$pkg_name" "${args[included_patches]}" "$is_experimental" "${args[cli]}" "${args[ptjar]}"); then
 			epr "get_patch_last_supported_ver failed '$list_patches'"
+			record_failed "$table" "failed to resolve supported version"
 			return
 		elif [ -z "$version" ]; then get_latest_ver="true"; fi
 	elif [ "$version_mode" = "latest" ]; then
@@ -906,6 +935,7 @@ build_rv() {
 	fi
 	if [ -z "$version" ]; then
 		epr "empty version, not building ${table}."
+		record_failed "$table" "version not found"
 		return 0
 	fi
 
@@ -939,6 +969,7 @@ build_rv() {
 		done
 		if [ ! -f "$stock_apk" ]; then
 			epr "Stock apk not found ($stock_apk)"
+			record_failed "$table" "stock APK download failed"
 			return 0
 		fi
 	fi
@@ -950,12 +981,14 @@ build_rv() {
 		local a="${stock_apk}-zip/base.apk"
 		if ! sig_op=$(check_sig "$a" "$pkg_name" 2>&1); then
 			epr "Not building $table, apk signature mismatch '$a': $sig_op"
+			record_failed "$table" "APK signature mismatch"
 			return 0
 		fi
 		rm -rf "${stock_apk}-zip" || :
 	else
 		if ! sig_op=$(check_sig "$stock_apk" "$pkg_name" 2>&1); then
 			epr "Not building $table, apk signature mismatch '$stock_apk': $sig_op"
+			record_failed "$table" "APK signature mismatch"
 			return 0
 		fi
 	fi
@@ -981,11 +1014,7 @@ build_rv() {
 	for build_mode in "${build_mode_arr[@]}"; do
 		patcher_args=("${p_patcher_args[@]}")
 		pr "Building '${table}' in '$build_mode' mode"
-		if [ -n "$microg_patch" ]; then
-			patched_apk="${TEMP_DIR}/${app_name_l}-${rv_brand_f}-${version_f}-${arch_f}-${build_mode}.apk"
-		else
-			patched_apk="${TEMP_DIR}/${app_name_l}-${rv_brand_f}-${version_f}-${arch_f}.apk"
-		fi
+		patched_apk="${TEMP_DIR}/${app_name_l}-${rv_brand_f}-${version_f}-${arch_f}-${build_mode}.apk"
 
 		if [ "$build_mode" = "apk" ]; then
 			if [ -n "$microg_patch" ]; then
@@ -1053,6 +1082,7 @@ build_rv() {
 		if [ "${NORB:-}" != true ] || { [ ! -f "$patched_apk" ] && [ ! -f "$apk_output" ]; }; then
 			if ! patch_apk "$stock_apk" "$patched_apk" "${patcher_args[*]}" "${args[cli]}" "${args[ptjar]}" "$build_mode" "${args[trust_key]-}"; then
 				epr "Building '${table}' failed!"
+				record_failed "$table ($build_mode)" "patch failed"
 				return 0
 			fi
 		fi
